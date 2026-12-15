@@ -101,15 +101,16 @@ def _validate_https_url(url: str) -> urllib.parse.ParseResult:
 
 
 def _https_get_qgis(url: str, timeout: int = 20) -> Optional[Tuple[int, bytes]]:
-    """Fetch HTTPS URL using QGIS native QgsBlockingNetworkRequest (honors proxy/SSL)."""
+    """Fetch HTTPS URL using QGIS native QgsBlockingNetworkRequest on the main Qt thread."""
     try:
-        from qgis.PyQt.QtCore import QUrl
+        from qgis.PyQt.QtCore import QThread, QUrl
         from qgis.PyQt.QtNetwork import QNetworkRequest
         from qgis.core import QgsApplication, QgsBlockingNetworkRequest
     except ImportError:
         return None
 
-    if QgsApplication.instance() is None:
+    app = QgsApplication.instance()
+    if app is None or QThread.currentThread() != app.thread():
         return None
 
     req = QNetworkRequest(QUrl(url))
