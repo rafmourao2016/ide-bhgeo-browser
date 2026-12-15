@@ -798,7 +798,7 @@ def export_lot_dossier_pdf(
     sub_text = f"{header_label or 'Consulta IDE-BHGeo'}  |  Emitido em {now_str}  |  SRC: {DEFAULT_CRS}"
     sub_item = QgsLayoutItemLabel(layout)
     sub_item.setText(sub_text)
-    sub_item.setFont(QFont("Segoe UI", 8.5))
+    sub_item.setFont(QFont("Segoe UI", 9))
     sub_item.setFontColor(QColor("#475569"))
     sub_item.attemptMove(QgsLayoutPoint(10, 16, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     sub_item.attemptResize(QgsLayoutSize(190, 7, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
