@@ -71,7 +71,9 @@ from .tools import (
     create_buffer_layer,
     create_lot_highlight_layer,
     export_buffer_results_csv,
+    export_lot_dossier_pdf,
     export_quick_layout,
+    export_vector_clip,
     format_xray_report,
     query_lot_by_code,
     query_wfs_within_radius,
@@ -243,6 +245,8 @@ class IdeBhgeoDockWidget(QDockWidget):
         self._buffer_checks: List[tuple] = []
         self._xray_plain_text: str = ""
         self._xray_html_text: str = ""
+        self._last_xray: Optional[dict] = None
+        self._last_xray_header: str = ""
         self._xray_map_tool: Optional[QgsMapToolEmitPoint] = None
         self._prev_map_tool = None
         self._presets: Dict[str, str] = {}
@@ -357,7 +361,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         btn_row1.addWidget(self.btn_add_wfs)
         layout.addLayout(btn_row1)
 
-        self.btn_export_gpkg = QPushButton("Salvar Recorte da Camada Ativa (.gpkg)")
+        self.btn_export_gpkg = QPushButton("Exportar Recorte (GPKG / DXF / XLSX / KML)")
         layout.addWidget(self.btn_export_gpkg)
 
         return tab
@@ -559,10 +563,13 @@ class IdeBhgeoDockWidget(QDockWidget):
         layout.addWidget(self.txt_xray_report, 1)
 
         out_row = QHBoxLayout()
+        self.btn_xray_pdf = QPushButton("Gerar Dossiê PDF")
         self.btn_xray_copy = QPushButton("Copiar Resumo")
-        self.btn_xray_export = QPushButton("Exportar Relatório (.html / .txt)")
+        self.btn_xray_export = QPushButton("Exportar (.html/.txt)")
+        self.btn_xray_pdf.setEnabled(False)
         self.btn_xray_copy.setEnabled(False)
         self.btn_xray_export.setEnabled(False)
+        out_row.addWidget(self.btn_xray_pdf)
         out_row.addWidget(self.btn_xray_copy)
         out_row.addWidget(self.btn_xray_export)
         layout.addLayout(out_row)
@@ -612,6 +619,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.btn_xray_from_addr.clicked.connect(self._run_xray_from_selected_address)
         self.btn_xray_by_code.clicked.connect(self._run_xray_by_code)
         self.txt_xray_lot_code.returnPressed.connect(self._run_xray_by_code)
+        self.btn_xray_pdf.clicked.connect(self._export_xray_dossier_pdf)
         self.btn_xray_copy.clicked.connect(self._copy_xray_summary)
         self.btn_xray_export.clicked.connect(self._export_xray_report)
 
@@ -763,7 +771,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         canvas.refresh()
 
     def _add_basemap(self) -> None:
-        basemap = next((l for l in self._all_layers if l.wms_name == "ide_bhgeo:MAPA_BASE"), None)
+        basemap = next((item for item in self._all_layers if item.wms_name == "ide_bhgeo:MAPA_BASE"), None)
         if basemap is None:
             basemap = BhgeoLayer(
                 id="mapa_base",
@@ -897,50 +905,60 @@ class IdeBhgeoDockWidget(QDockWidget):
             return
 
         default_name = f"{layer.name().replace(' ', '_')}_recorte.gpkg"
-        out_path, _ = QFileDialog.getSaveFileName(
+        out_path, selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Salvar recorte da extensão visível em GeoPackage",
+            "Exportar recorte da extensão visível",
             default_name,
-            "GeoPackage (*.gpkg)",
+            "GeoPackage (*.gpkg);;AutoCAD DXF (*.dxf);;Excel (*.xlsx);;Google Earth KML (*.kml)",
         )
         if not out_path:
             return
-        if not out_path.lower().endswith(".gpkg"):
-            out_path = f"{out_path}.gpkg"
+        ext_map = {
+            "dxf": ".dxf",
+            "xlsx": ".xlsx",
+            "kml": ".kml",
+            "gpkg": ".gpkg",
+        }
+        if not os.path.splitext(out_path)[1]:
+            chosen_ext = ".gpkg"
+            low_flt = selected_filter.lower()
+            for key, suffix in ext_map.items():
+                if key in low_flt:
+                    chosen_ext = suffix
+                    break
+            out_path = f"{out_path}{chosen_ext}"
 
         canvas = self.iface.mapCanvas()
-        extent = canvas.extent()
-        canvas_crs = canvas.mapSettings().destinationCrs()
-        if canvas_crs != layer.crs():
-            transform = QgsCoordinateTransform(canvas_crs, layer.crs(), QgsProject.instance())
-            extent = transform.transformBoundingBox(extent)
-
-        options = QgsVectorFileWriter.SaveVectorOptions()
-        options.driverName = "GPKG"
-        options.fileEncoding = "UTF-8"
-        options.filterExtent = extent
-
-        err_code, err_msg, *_ = QgsVectorFileWriter.writeAsVectorFormatV3(
-            layer,
-            out_path,
-            QgsProject.instance().transformContext(),
-            options,
+        ok, err_msg = export_vector_clip(
+            layer=layer,
+            extent=canvas.extent(),
+            extent_crs=canvas.mapSettings().destinationCrs(),
+            output_path=out_path,
+            project=QgsProject.instance(),
         )
-        if err_code != QgsVectorFileWriter.WriterError.NoError:
-            QMessageBox.warning(self, "Erro ao exportar", f"Falha ao salvar GeoPackage: {err_msg}")
+        if not ok:
+            QMessageBox.warning(self, "Erro ao exportar", f"Falha ao salvar recorte: {err_msg}")
             return
 
-        reply = QMessageBox.question(
-            self,
-            "Recorte salvo",
-            f"Arquivo salvo em:\n{out_path}\n\nDeseja carregar o GeoPackage offline no projeto?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            offline_layer = QgsVectorLayer(out_path, f"{layer.name()} (Offline)", "ogr")
-            if offline_layer.isValid():
-                QgsProject.instance().addMapLayer(offline_layer)
+        if out_path.lower().endswith((".gpkg", ".kml")):
+            reply = QMessageBox.question(
+                self,
+                "Recorte salvo",
+                f"Arquivo salvo em:\n{out_path}\n\nDeseja carregar o arquivo no projeto?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                offline_layer = QgsVectorLayer(out_path, f"{layer.name()} (Recorte)", "ogr")
+                if offline_layer.isValid():
+                    QgsProject.instance().addMapLayer(offline_layer)
+        else:
+            self.iface.messageBar().pushMessage(
+                "IDE-BHGeo Browser",
+                f"Recorte exportado: {out_path}",
+                level=Qgis.MessageLevel.Success,
+                duration=5,
+            )
 
     # ------------------------------------------------------------------
     # Geocoder PBH
@@ -1283,6 +1301,7 @@ class IdeBhgeoDockWidget(QDockWidget):
     ) -> None:
         self.btn_xray_by_code.setEnabled(False)
         self.btn_xray_from_addr.setEnabled(False)
+        self.btn_xray_pdf.setEnabled(False)
         self.btn_xray_copy.setEnabled(False)
         self.btn_xray_export.setEnabled(False)
         self.lbl_xray_status.setText("Consultando Lote, Lei 11.181, ADE, AEIS, Riscos e APP...")
@@ -1302,9 +1321,12 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.btn_xray_from_addr.setEnabled(True)
 
         plain, html_doc = format_xray_report(xray, header_label=header_label)
+        self._last_xray = xray
+        self._last_xray_header = header_label
         self._xray_plain_text = plain
         self._xray_html_text = html_doc
         self.txt_xray_report.setHtml(html_doc)
+        self.btn_xray_pdf.setEnabled(True)
         self.btn_xray_copy.setEnabled(True)
         self.btn_xray_export.setEnabled(True)
         self.lbl_xray_status.setText("Raio-X concluído.")
@@ -1329,6 +1351,48 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.btn_xray_by_code.setEnabled(True)
         self.btn_xray_from_addr.setEnabled(True)
         self.lbl_xray_status.setText(f"Erro no Raio-X: {err}")
+
+    def _export_xray_dossier_pdf(self) -> None:
+        if not self._last_xray:
+            return
+        canvas = self.iface.mapCanvas()
+        if canvas is None:
+            return
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Gerar Dossiê Técnico do Lote (PDF)",
+            "dossie_lote_bh.pdf",
+            "PDF (*.pdf)",
+        )
+        if not out_path:
+            return
+        if not out_path.lower().endswith(".pdf"):
+            out_path = f"{out_path}.pdf"
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, msg = export_lot_dossier_pdf(
+                project=QgsProject.instance(),
+                xray=self._last_xray,
+                map_extent=canvas.extent(),
+                map_crs=canvas.mapSettings().destinationCrs(),
+                layers=canvas.layers(),
+                output_path=out_path,
+                header_label=self._last_xray_header,
+                buffer_summary=self.lbl_buffer_summary.text(),
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if ok:
+            self.iface.messageBar().pushMessage(
+                "IDE-BHGeo Browser",
+                f"Dossiê PDF gerado com sucesso: {msg}",
+                level=Qgis.MessageLevel.Success,
+                duration=5,
+            )
+        else:
+            QMessageBox.warning(self, "Erro ao gerar Dossiê PDF", msg)
 
     def _copy_xray_summary(self) -> None:
         if not self._xray_plain_text:

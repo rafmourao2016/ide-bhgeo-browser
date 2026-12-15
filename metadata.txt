@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Navegador de camadas WMS/WFS, Geocoder PBH, Análise de Entorno, Raio-X do Lote e Prancha Rápida para o BHMap (IDE-BHGeo)
 about=Plugin PyQGIS para consumo direto das camadas públicas do BHMap / IDE-BHGeo (WMS, WFS 2.0.0 filtrado por área visível com Map Tips), busca de endereços via Geocoder PBH, Análise de Entorno por Raio, Raio-X do Lote (Lote CTM, Lei 11.181, ADE, AEIS, APP e Riscos), filtros rápidos e Prancha Rápida PDF/PNG.
-version=1.0.1
+version=1.1.0
 author=Rafael Mourao
 email=rafaeltst14@hotmail.com
 category=Web
@@ -16,5 +16,6 @@ repository=https://github.com/rafmourao2016/ide-bhgeo-browser
 tracker=https://github.com/rafmourao2016/ide-bhgeo-browser/issues
 experimental=False
 deprecated=False
-changelog=1.0.1 - Correções de segurança (QgsBlockingNetworkRequest/HTTPS estrito) e compatibilidade total Qt6/QGIS 4 (QAction, enums escopados).
+changelog=1.1.0 - Dossiê Técnico do Lote em PDF (A4 com mapa + Lei 11.181 + entorno), exportação multi-formato (GPKG, DXF AutoCAD, XLSX Excel, KML Google Earth) e limpeza de código (Flake8).
+  1.0.1 - Correções de segurança (QgsBlockingNetworkRequest/HTTPS estrito) e compatibilidade total Qt6/QGIS 4 (QAction, enums escopados).
   1.0.0 - Versão inicial com catálogo WMS/WFS do IDE-BHGeo, Geocoder PBH, Análise de Entorno por Raio, Raio-X do Lote (Lei 11.181), Filtros Rápidos, Estilização Automática e Prancha Rápida PDF/PNG.

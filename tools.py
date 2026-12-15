@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import html
 import math
+import os
 import re
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,6 +17,7 @@ from qgis.PyQt.QtGui import QColor, QFont
 from qgis.core import (
     QgsCategorizedSymbolRenderer,
     QgsCoordinateReferenceSystem,
+    QgsCoordinateTransform,
     QgsFeature,
     QgsFillSymbol,
     QgsGeometry,
@@ -22,6 +25,7 @@ from qgis.core import (
     QgsLayoutItemLabel,
     QgsLayoutItemLegend,
     QgsLayoutItemMap,
+    QgsLayoutItemPage,
     QgsLayoutItemPicture,
     QgsLayoutItemScaleBar,
     QgsLayoutPoint,
@@ -33,6 +37,7 @@ from qgis.core import (
     QgsRendererCategory,
     QgsSymbol,
     QgsUnitTypes,
+    QgsVectorFileWriter,
     QgsVectorLayer,
 )
 
@@ -714,3 +719,152 @@ def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple
 
     html_parts.append("</div>")
     return "\n".join(plain_lines), "".join(html_parts)
+
+
+def export_vector_clip(
+    layer: QgsVectorLayer,
+    extent: QgsRectangle,
+    extent_crs: QgsCoordinateReferenceSystem,
+    output_path: str,
+    project: QgsProject,
+) -> Tuple[bool, str]:
+    """Export the active vector layer clipped to extent in GPKG, DXF, XLSX, or KML."""
+    ext = os.path.splitext(output_path)[1].lower()
+    driver_map = {
+        ".gpkg": "GPKG",
+        ".dxf": "DXF",
+        ".xlsx": "XLSX",
+        ".kml": "KML",
+    }
+    driver = driver_map.get(ext, "GPKG")
+
+    clip_extent = QgsRectangle(extent)
+    if extent_crs.isValid() and layer.crs().isValid() and extent_crs != layer.crs():
+        xform = QgsCoordinateTransform(extent_crs, layer.crs(), project)
+        clip_extent = xform.transformBoundingBox(clip_extent)
+
+    options = QgsVectorFileWriter.SaveVectorOptions()
+    options.driverName = driver
+    options.fileEncoding = "UTF-8"
+    options.filterExtent = clip_extent
+
+    if driver == "DXF":
+        options.skipAttributeCreation = True
+    elif driver == "KML":
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        if layer.crs().isValid() and layer.crs() != wgs84:
+            options.ct = QgsCoordinateTransform(layer.crs(), wgs84, project)
+
+    err_code, err_msg, *_ = QgsVectorFileWriter.writeAsVectorFormatV3(
+        layer,
+        output_path,
+        project.transformContext(),
+        options,
+    )
+    if err_code == QgsVectorFileWriter.WriterError.NoError:
+        return True, output_path
+    return False, err_msg or f"Erro ao exportar ({int(err_code)})"
+
+
+def export_lot_dossier_pdf(
+    project: QgsProject,
+    xray: Dict[str, object],
+    map_extent: QgsRectangle,
+    map_crs: QgsCoordinateReferenceSystem,
+    layers: list,
+    output_path: str,
+    header_label: str = "",
+    buffer_summary: str = "",
+) -> Tuple[bool, str]:
+    """Generate an A4 Portrait executive PDF dossier for a consulted lot."""
+    layout = QgsPrintLayout(project)
+    layout.initializeDefaults()
+    layout.setName("IDE-BHGeo Dossiê do Lote")
+
+    page = layout.pageCollection().page(0)
+    if page is not None:
+        page.setPageSize("A4", QgsLayoutItemPage.Orientation.Portrait)
+
+    # Header
+    title_item = QgsLayoutItemLabel(layout)
+    title_item.setText("DOSSIÊ TÉCNICO DO LOTE — BELO HORIZONTE")
+    title_item.setFont(QFont("Segoe UI", 14, QFont.Weight.Bold))
+    title_item.setFontColor(QColor("#0f766e"))
+    title_item.attemptMove(QgsLayoutPoint(10, 8, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    title_item.attemptResize(QgsLayoutSize(190, 9, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(title_item)
+
+    now_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    sub_text = f"{header_label or 'Consulta IDE-BHGeo'}  |  Emitido em {now_str}  |  SRC: {DEFAULT_CRS}"
+    sub_item = QgsLayoutItemLabel(layout)
+    sub_item.setText(sub_text)
+    sub_item.setFont(QFont("Segoe UI", 8.5))
+    sub_item.setFontColor(QColor("#475569"))
+    sub_item.attemptMove(QgsLayoutPoint(10, 16, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    sub_item.attemptResize(QgsLayoutSize(190, 7, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(sub_item)
+
+    # Map frame
+    map_item = QgsLayoutItemMap(layout)
+    map_item.setRect(20, 20, 20, 20)
+    map_item.attemptMove(QgsLayoutPoint(10, 25, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    map_item.attemptResize(QgsLayoutSize(190, 98, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    if map_crs.isValid():
+        map_item.setCrs(map_crs)
+    map_item.setExtent(map_extent)
+    if layers:
+        map_item.setLayers(layers)
+    map_item.setFrameEnabled(True)
+    layout.addLayoutItem(map_item)
+
+    # Scale bar over map bottom-left
+    scale_item = QgsLayoutItemScaleBar(layout)
+    scale_item.setStyle("Single Box")
+    scale_item.setLinkedMap(map_item)
+    scale_item.setUnits(QgsUnitTypes.DistanceUnit.DistanceMeters)
+    scale_item.setNumberOfSegments(2)
+    scale_item.setNumberOfSegmentsLeft(0)
+    scale_item.update()
+    scale_item.attemptMove(QgsLayoutPoint(13, 113, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(scale_item)
+
+    # North arrow over map top-right
+    north_item = QgsLayoutItemPicture(layout)
+    north_item.setPicturePath(":/images/north_arrows/layout_default_north_arrow.svg")
+    north_item.attemptMove(QgsLayoutPoint(184, 28, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    north_item.attemptResize(QgsLayoutSize(12, 15, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(north_item)
+
+    # Technical HTML report box
+    _, html_body = format_xray_report(xray, header_label=header_label)
+    if buffer_summary and "Total encontrado:" in buffer_summary:
+        html_body += (
+            '<div style="font-family:Segoe UI,sans-serif;font-size:11px;margin-top:8px;'
+            'padding-top:4px;border-top:1px solid #cbd5e1;">'
+            '<b>Entorno analisado:</b> ' + html.escape(buffer_summary) + '</div>'
+        )
+
+    report_item = QgsLayoutItemLabel(layout)
+    report_item.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
+    report_item.setText(html_body)
+    report_item.setMarginX(3)
+    report_item.setMarginY(3)
+    report_item.setFrameEnabled(True)
+    report_item.attemptMove(QgsLayoutPoint(10, 127, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    report_item.attemptResize(QgsLayoutSize(190, 154, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(report_item)
+
+    # Footer
+    footer_item = QgsLayoutItemLabel(layout)
+    footer_item.setText("Fonte: IDE-BHGeo / Prefeitura de Belo Horizonte (CC BY)  |  Gerado via IDE-BHGeo Browser (QGIS)")
+    footer_item.setFont(QFont("Segoe UI", 8))
+    footer_item.setFontColor(QColor("#64748b"))
+    footer_item.attemptMove(QgsLayoutPoint(10, 284, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    footer_item.attemptResize(QgsLayoutSize(190, 6, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    layout.addLayoutItem(footer_item)
+
+    exporter = QgsLayoutExporter(layout)
+    res = exporter.exportToPdf(output_path, QgsLayoutExporter.PdfExportSettings())
+    if res == QgsLayoutExporter.ExportResult.Success:
+        return True, output_path
+    return False, f"Falha ao gerar Dossiê PDF (código {int(res)})."
