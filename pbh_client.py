@@ -345,7 +345,6 @@ def reverse_geocode(
         "f": "json",
         "location": f"{lon_4326:.6f},{lat_4326:.6f}",
         "langCode": "PT",
-        "featureTypes": "PointAddress,StreetAddress",
     }
     url = f"{ARCGIS_REVERSE_GEOCODE_URL}?{urllib.parse.urlencode(params)}"
     raw = _http_get_bytes(url, timeout=timeout)
