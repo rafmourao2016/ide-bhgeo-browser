@@ -715,7 +715,10 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.btn_xray_export.clicked.connect(self._export_xray_report)
 
         if self.iface is not None:
-            self.iface.currentLayerChanged.connect(lambda _: self._refresh_active_layer_label())
+            self.iface.currentLayerChanged.connect(self._on_current_layer_changed)
+
+    def _on_current_layer_changed(self, _layer=None) -> None:
+        self._refresh_active_layer_label()
 
     def _track_worker(self, worker: QThread) -> None:
         self._workers.append(worker)
@@ -1660,6 +1663,11 @@ class IdeBhgeoDockWidget(QDockWidget):
 
     def cleanup(self) -> None:
         """Stop workers and remove canvas markers/map tools on unload."""
+        if self.iface is not None:
+            try:
+                self.iface.currentLayerChanged.disconnect(self._on_current_layer_changed)
+            except (TypeError, RuntimeError) as exc:
+                _LOGGER.debug("currentLayerChanged disconnect skipped: %s", exc)
         self._clear_marker()
         if self._xray_map_tool is not None and self.iface is not None:
             canvas = self.iface.mapCanvas()
