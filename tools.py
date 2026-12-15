@@ -430,9 +430,15 @@ XRAY_LAYERS: List[Tuple[str, str, str, Tuple[str, ...]]] = [
     ("Legislação Urbanística (Lei 11.181)", "ADE", "ADE_11181", ("NOME_ADE",)),
     ("Legislação Urbanística (Lei 11.181)", "AEIS Ambiental", "AEIS_INTERESSE_AMBIENTAL_11181", ("NOME_AEIS_INTERESSE_AMBIENT",)),
     ("Legislação Urbanística (Lei 11.181)", "Zona Homogênea IPTU", "ZONA_HOMOGENEA_IPTU", ("CODIGO_ZH",)),
+    ("Riscos e Restrições", "Zoneamento Geotécnico", "ZON_GEOTECNICO_PL", ("SIGLA_ZONA_GEOTECNICA", "DESC_ZONA_GEOTECNICA", "PREV_COMPORTAMENTO_FUNDACOES")),
     ("Riscos e Restrições", "Área de Preservação Permanente (APP)", "AREA_PRESERVACAO_PERMANENTE", ("CLASSIFICACAO_APP",)),
     ("Riscos e Restrições", "Risco de Escorregamento", "AREA_RISCO_ESCORREGAMENTO", ("RISCO_GEOLOGICO",)),
+    ("Riscos e Restrições", "Risco de Erosão / Assoreamento", "AREA_RISCO_EROSAO_ASSOREAMENTO", ("RISCO_GEOLOGICO",)),
+    ("Riscos e Restrições", "Risco Associado a Escavações", "AREA_RISCO_ASSOCIADO_ESCAVACOES", ("RISCO_GEOLOGICO",)),
+    ("Riscos e Restrições", "Contaminação Lençol Freático", "AREA_RISCO_CONTAMINACAO_LENCOL_FREATICO", ("RISCO_GEOLOGICO",)),
     ("Riscos e Restrições", "Proteção Cultural (CDPCM-BH)", "AREA_PROTECAO_CULTURAL_CDPCM-BH", ("NOME_AREA_PROTECAO", "DESC_TIPO_AREA_PROTECAO")),
+    ("Riscos e Restrições", "Proteção Cultural (IEPHA-MG)", "AREA_PROTECAO_CULTURAL_IEPHA", ("NOME_AREA_PROTECAO", "DESC_TIPO_AREA_PROTECAO")),
+    ("Riscos e Restrições", "Proteção Cultural (IPHAN)", "AREA_PROTECAO_CULTURAL_IPHAN", ("NOME_AREA_PROTECAO", "DESC_TIPO_AREA_PROTECAO")),
 ]
 
 
@@ -682,17 +688,17 @@ def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple
         "",
     ]
     html_parts = [
-        '<div style="font-family:Segoe UI,sans-serif;font-size:12px;">',
-        f'<div style="font-weight:700;font-size:13px;color:#0f766e;">{html.escape(title)}</div>',
-        f'<div style="color:#475569;margin-bottom:8px;">Coordenadas ({DEFAULT_CRS}): E={x:.2f}, N={y:.2f}</div>',
+        '<div style="font-family:Segoe UI,sans-serif;font-size:10px;">',
+        f'<div style="font-weight:700;font-size:11px;color:#0f766e;">{html.escape(title)}</div>',
+        f'<div style="color:#475569;margin-bottom:5px;">Coordenadas ({DEFAULT_CRS}): E={x:.2f}, N={y:.2f}</div>',
     ]
 
     for sec_name, items in sections.items():
         plain_lines.append(f"=== {sec_name} ===")
         html_parts.append(
-            f'<div style="font-weight:700;color:#1e293b;margin-top:8px;'
-            f'border-bottom:1px solid #cbd5e1;padding-bottom:2px;">{html.escape(sec_name)}</div>'
-            '<table style="border-collapse:collapse;width:100%;margin-top:3px;">'
+            f'<div style="font-weight:700;color:#1e293b;margin-top:5px;'
+            f'border-bottom:1px solid #cbd5e1;padding-bottom:1px;">{html.escape(sec_name)}</div>'
+            '<table style="border-collapse:collapse;width:100%;margin-top:2px;">'
         )
         for item in items:
             lbl = str(item.get("label") or "")
@@ -710,9 +716,9 @@ def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple
 
             plain_lines.append(f"- {lbl}: {val_txt}")
             html_parts.append(
-                f'<tr><td style="font-weight:600;padding:2px 8px 2px 0;color:#334155;'
-                f'width:38%;vertical-align:top;">{html.escape(lbl)}:</td>'
-                f'<td style="padding:2px 0;color:{color};">{html.escape(val_txt)}</td></tr>'
+                f'<tr><td style="font-weight:600;padding:1.5px 6px 1.5px 0;color:#334155;'
+                f'width:36%;vertical-align:top;">{html.escape(lbl)}:</td>'
+                f'<td style="padding:1.5px 0;color:{color};">{html.escape(val_txt)}</td></tr>'
             )
         plain_lines.append("")
         html_parts.append("</table>")
@@ -804,16 +810,18 @@ def export_lot_dossier_pdf(
     sub_item.attemptResize(QgsLayoutSize(190, 7, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(sub_item)
 
-    # Map frame
+    # Map frame (strictly bounded at y=25..115 mm)
     map_item = QgsLayoutItemMap(layout)
     map_item.setRect(20, 20, 20, 20)
     map_item.attemptMove(QgsLayoutPoint(10, 25, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
-    map_item.attemptResize(QgsLayoutSize(190, 98, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    map_item.attemptResize(QgsLayoutSize(190, 90, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     if map_crs.isValid():
         map_item.setCrs(map_crs)
-    map_item.setExtent(map_extent)
+    map_item.zoomToExtent(map_extent)
     if layers:
         map_item.setLayers(layers)
+    map_item.setBackgroundEnabled(True)
+    map_item.setBackgroundColor(QColor("#f8fafc"))
     map_item.setFrameEnabled(True)
     layout.addLayoutItem(map_item)
 
@@ -825,7 +833,7 @@ def export_lot_dossier_pdf(
     scale_item.setNumberOfSegments(2)
     scale_item.setNumberOfSegmentsLeft(0)
     scale_item.update()
-    scale_item.attemptMove(QgsLayoutPoint(13, 113, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    scale_item.attemptMove(QgsLayoutPoint(13, 105, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(scale_item)
 
     # North arrow over map top-right
@@ -835,12 +843,12 @@ def export_lot_dossier_pdf(
     north_item.attemptResize(QgsLayoutSize(12, 15, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(north_item)
 
-    # Technical HTML report box
+    # Technical HTML report box (strictly below map with opaque white background)
     _, html_body = format_xray_report(xray, header_label=header_label)
     if buffer_summary and "Total encontrado:" in buffer_summary:
         html_body += (
-            '<div style="font-family:Segoe UI,sans-serif;font-size:11px;margin-top:8px;'
-            'padding-top:4px;border-top:1px solid #cbd5e1;">'
+            '<div style="font-family:Segoe UI,sans-serif;font-size:9.5px;margin-top:6px;'
+            'padding-top:3px;border-top:1px solid #cbd5e1;">'
             '<b>Entorno analisado:</b> ' + html.escape(buffer_summary) + '</div>'
         )
 
@@ -849,9 +857,11 @@ def export_lot_dossier_pdf(
     report_item.setText(html_body)
     report_item.setMarginX(3)
     report_item.setMarginY(3)
+    report_item.setBackgroundEnabled(True)
+    report_item.setBackgroundColor(QColor("#ffffff"))
     report_item.setFrameEnabled(True)
-    report_item.attemptMove(QgsLayoutPoint(10, 127, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
-    report_item.attemptResize(QgsLayoutSize(190, 154, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    report_item.attemptMove(QgsLayoutPoint(10, 119, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    report_item.attemptResize(QgsLayoutSize(190, 162, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(report_item)
 
     # Footer
