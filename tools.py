@@ -35,6 +35,7 @@ from qgis.core import (
     QgsProject,
     QgsRectangle,
     QgsRendererCategory,
+    QgsScaleBarSettings,
     QgsSymbol,
     QgsUnitTypes,
     QgsVectorFileWriter,
@@ -563,21 +564,58 @@ def _query_xray_single_layer(
             if typename == "LOTE_CTM" and lot_geom is None:
                 lot_geom = feat.get("geometry")
             lower_props = {str(k).lower(): v for k, v in props.items()}
-            parts = []
-            for f_name in fields_to_show:
-                val = lower_props.get(f_name.lower())
-                if val not in (None, ""):
-                    parts.append(f"{f_name}: {val}")
-            if not parts and props:
-                for k, v in list(props.items())[:3]:
-                    if v not in (None, ""):
-                        parts.append(f"{k}: {v}")
-            if parts:
-                entries.append(" | ".join(parts))
+            entry = _format_xray_feature(typename, fields_to_show, lower_props, props)
+            if entry and entry not in entries:
+                entries.append(entry)
 
         return section, {"label": label, "values": entries, "error": ""}, lot_geom
     except Exception as exc:
         return section, {"label": label, "values": [], "error": str(exc)}, None
+
+
+def _format_xray_feature(
+    typename: str,
+    fields_to_show: Tuple[str, ...],
+    lower_props: Dict[str, object],
+    raw_props: Dict[str, object],
+) -> str:
+    """Format a single WFS feature cleanly without raw database column prefixes."""
+    def _val(key: str) -> str:
+        v = lower_props.get(key.lower())
+        return str(v).strip() if v not in (None, "") else ""
+
+    if typename == "LOTE_CTM":
+        code = _val("NULOTCTM")
+        area = _val("AREA_M2")
+        if code and area:
+            return f"{code} ({area} m²)"
+        return code or area
+
+    if typename == "LOTE_APROVADO":
+        lote = _val("LOTE")
+        quart = _val("QUARTEIRAO")
+        planta = _val("PLANTA_CP")
+        zf = _val("ZONA_FISCAL")
+        bits = [
+            f"Lote {lote}" if lote else "",
+            f"Q.{quart}" if quart else "",
+            f"Planta {planta}" if planta else "",
+            f"ZF {zf}" if zf else "",
+        ]
+        return " | ".join(b for b in bits if b)
+
+    if typename == "TAXA_PERMEABILIDADE_11181":
+        taxa = _val("TAXA_PERMEABILIDADE")
+        msg = _val("MENSAGEM_PERM")
+        if taxa and msg:
+            return f"{taxa}% — {msg}"
+        return f"{taxa}%" if taxa else msg
+
+    parts = [_val(f_name) for f_name in fields_to_show]
+    parts = [p for p in parts if p]
+    if not parts and raw_props:
+        parts = [str(v).strip() for _, v in list(raw_props.items())[:3] if v not in (None, "")]
+    return " — ".join(parts)
 
 
 def run_lot_xray(
@@ -675,7 +713,11 @@ def create_lot_highlight_layer(
     return layer
 
 
-def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple[str, str]:
+def format_xray_report(
+    xray: Dict[str, object],
+    header_label: str = "",
+    compact_pdf: bool = False,
+) -> Tuple[str, str]:
     """Format Raio-X do Lote result as (plain_text, html_report)."""
     x = float(xray.get("x", 0.0))
     y = float(xray.get("y", 0.0))
@@ -687,18 +729,28 @@ def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple
         f"Coordenadas ({DEFAULT_CRS}): E={x:.2f}, N={y:.2f}",
         "",
     ]
-    html_parts = [
-        '<div style="font-family:Segoe UI,sans-serif;font-size:10px;">',
-        f'<div style="font-weight:700;font-size:11px;color:#0f766e;">{html.escape(title)}</div>',
-        f'<div style="color:#475569;margin-bottom:5px;">Coordenadas ({DEFAULT_CRS}): E={x:.2f}, N={y:.2f}</div>',
-    ]
+
+    font_px = "8.5px" if compact_pdf else "10px"
+    pad_cell = "1px 6px 1px 0" if compact_pdf else "1.5px 6px 1.5px 0"
+    pad_val = "1px 0" if compact_pdf else "1.5px 0"
+    label_w = "31%" if compact_pdf else "36%"
+    sec_top = "3px" if compact_pdf else "5px"
+
+    html_parts = [f'<div style="font-family:Segoe UI,sans-serif;font-size:{font_px};">']
+    if not compact_pdf:
+        html_parts.extend(
+            [
+                f'<div style="font-weight:700;font-size:11px;color:#0f766e;">{html.escape(title)}</div>',
+                f'<div style="color:#475569;margin-bottom:5px;">Coordenadas ({DEFAULT_CRS}): E={x:.2f}, N={y:.2f}</div>',
+            ]
+        )
 
     for sec_name, items in sections.items():
         plain_lines.append(f"=== {sec_name} ===")
         html_parts.append(
-            f'<div style="font-weight:700;color:#1e293b;margin-top:5px;'
+            f'<div style="font-weight:700;color:#1e293b;margin-top:{sec_top};'
             f'border-bottom:1px solid #cbd5e1;padding-bottom:1px;">{html.escape(sec_name)}</div>'
-            '<table style="border-collapse:collapse;width:100%;margin-top:2px;">'
+            '<table style="border-collapse:collapse;width:100%;margin-top:1px;">'
         )
         for item in items:
             lbl = str(item.get("label") or "")
@@ -716,9 +768,9 @@ def format_xray_report(xray: Dict[str, object], header_label: str = "") -> Tuple
 
             plain_lines.append(f"- {lbl}: {val_txt}")
             html_parts.append(
-                f'<tr><td style="font-weight:600;padding:1.5px 6px 1.5px 0;color:#334155;'
-                f'width:36%;vertical-align:top;">{html.escape(lbl)}:</td>'
-                f'<td style="padding:1.5px 0;color:{color};">{html.escape(val_txt)}</td></tr>'
+                f'<tr><td style="font-weight:600;padding:{pad_cell};color:#334155;'
+                f'width:{label_w};vertical-align:top;">{html.escape(lbl)}:</td>'
+                f'<td style="padding:{pad_val};color:{color};">{html.escape(val_txt)}</td></tr>'
             )
         plain_lines.append("")
         html_parts.append("</table>")
@@ -810,11 +862,11 @@ def export_lot_dossier_pdf(
     sub_item.attemptResize(QgsLayoutSize(190, 7, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(sub_item)
 
-    # Map frame (strictly bounded at y=25..115 mm)
+    # Map frame (strictly bounded at y=23..103 mm)
     map_item = QgsLayoutItemMap(layout)
     map_item.setRect(20, 20, 20, 20)
-    map_item.attemptMove(QgsLayoutPoint(10, 25, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
-    map_item.attemptResize(QgsLayoutSize(190, 90, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    map_item.attemptMove(QgsLayoutPoint(10, 23, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    map_item.attemptResize(QgsLayoutSize(190, 80, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     if map_crs.isValid():
         map_item.setCrs(map_crs)
     map_item.zoomToExtent(map_extent)
@@ -825,51 +877,57 @@ def export_lot_dossier_pdf(
     map_item.setFrameEnabled(True)
     layout.addLayoutItem(map_item)
 
-    # Scale bar over map bottom-left
+    # Scale bar over map bottom-left (fitted cleanly in meters)
     scale_item = QgsLayoutItemScaleBar(layout)
     scale_item.setStyle("Single Box")
     scale_item.setLinkedMap(map_item)
     scale_item.setUnits(QgsUnitTypes.DistanceUnit.DistanceMeters)
+    scale_item.setUnitLabel("m")
+    scale_item.setSegmentSizeMode(QgsScaleBarSettings.SegmentSizeMode.FitWidth)
+    scale_item.setMinimumBarWidth(25)
+    scale_item.setMaximumBarWidth(55)
     scale_item.setNumberOfSegments(2)
     scale_item.setNumberOfSegmentsLeft(0)
+    scale_item.setBackgroundEnabled(True)
+    scale_item.setBackgroundColor(QColor(255, 255, 255, 215))
     scale_item.update()
-    scale_item.attemptMove(QgsLayoutPoint(13, 105, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    scale_item.attemptMove(QgsLayoutPoint(13, 92, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(scale_item)
 
     # North arrow over map top-right
     north_item = QgsLayoutItemPicture(layout)
     north_item.setPicturePath(":/images/north_arrows/layout_default_north_arrow.svg")
-    north_item.attemptMove(QgsLayoutPoint(184, 28, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    north_item.attemptMove(QgsLayoutPoint(184, 26, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     north_item.attemptResize(QgsLayoutSize(12, 15, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(north_item)
 
-    # Technical HTML report box (strictly below map with opaque white background)
-    _, html_body = format_xray_report(xray, header_label=header_label)
+    # Technical HTML report box (y=106..282 mm, opaque white background)
+    _, html_body = format_xray_report(xray, header_label=header_label, compact_pdf=True)
     if buffer_summary and "Total encontrado:" in buffer_summary:
         html_body += (
-            '<div style="font-family:Segoe UI,sans-serif;font-size:9.5px;margin-top:6px;'
-            'padding-top:3px;border-top:1px solid #cbd5e1;">'
+            '<div style="font-family:Segoe UI,sans-serif;font-size:8.5px;margin-top:4px;'
+            'padding-top:2px;border-top:1px solid #cbd5e1;">'
             '<b>Entorno analisado:</b> ' + html.escape(buffer_summary) + '</div>'
         )
 
     report_item = QgsLayoutItemLabel(layout)
     report_item.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
     report_item.setText(html_body)
-    report_item.setMarginX(3)
-    report_item.setMarginY(3)
+    report_item.setMarginX(2.5)
+    report_item.setMarginY(2.0)
     report_item.setBackgroundEnabled(True)
     report_item.setBackgroundColor(QColor("#ffffff"))
     report_item.setFrameEnabled(True)
-    report_item.attemptMove(QgsLayoutPoint(10, 119, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
-    report_item.attemptResize(QgsLayoutSize(190, 162, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    report_item.attemptMove(QgsLayoutPoint(10, 106, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    report_item.attemptResize(QgsLayoutSize(190, 176, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(report_item)
 
-    # Footer
+    # Footer (strictly below report box at y=285..291 mm)
     footer_item = QgsLayoutItemLabel(layout)
     footer_item.setText("Fonte: IDE-BHGeo / Prefeitura de Belo Horizonte (CC BY)  |  Gerado via IDE-BHGeo Browser (QGIS)")
     footer_item.setFont(QFont("Segoe UI", 8))
     footer_item.setFontColor(QColor("#64748b"))
-    footer_item.attemptMove(QgsLayoutPoint(10, 284, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
+    footer_item.attemptMove(QgsLayoutPoint(10, 285, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     footer_item.attemptResize(QgsLayoutSize(190, 6, QgsUnitTypes.LayoutUnit.LayoutMillimeters))
     layout.addLayoutItem(footer_item)
 

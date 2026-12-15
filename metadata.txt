@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Navegador de camadas WMS/WFS, Geocoder PBH, Análise de Entorno, Raio-X do Lote e Prancha Rápida para o BHMap (IDE-BHGeo)
 about=Plugin PyQGIS para consumo direto das camadas públicas do BHMap / IDE-BHGeo (WMS, WFS 2.0.0 filtrado por área visível com Map Tips), busca de endereços via Geocoder PBH, Análise de Entorno por Raio, Raio-X do Lote (Lote CTM, Lei 11.181, ADE, AEIS, APP e Riscos), filtros rápidos e Prancha Rápida PDF/PNG.
-version=1.1.3
+version=1.1.4
 author=Rafael Mourao
 email=rafaeltst14@hotmail.com
 category=Web
@@ -16,7 +16,8 @@ repository=https://github.com/rafmourao2016/ide-bhgeo-browser
 tracker=https://github.com/rafmourao2016/ide-bhgeo-browser/issues
 experimental=False
 deprecated=False
-changelog=1.1.3 - Correção de desconexão do sinal currentLayerChanged ao recarregar/descarregar o plugin no QGIS 4.
+changelog=1.1.4 - Dossiê PDF sem corte/sobreposição no rodapé, barra de escala ajustada, textos limpos sem prefixos de banco e sem duplicatas no Raio-X.
+  1.1.3 - Correção de desconexão do sinal currentLayerChanged ao recarregar/descarregar o plugin no QGIS 4.
   1.1.2 - Raio-X expandido (18 camadas: Zoneamento Geotécnico, IEPHA, IPHAN e riscos geológicos) e correção de fundo opaco no Dossiê PDF.
   1.1.1 - Preenchimento automático de endereço com 1 clique no mapa (geocodificação reversa) na aba Endereços.
   1.1.0 - Dossiê Técnico do Lote em PDF (A4 com mapa + Lei 11.181 + entorno), exportação multi-formato (GPKG, DXF AutoCAD, XLSX Excel, KML Google Earth) e limpeza de código (Flake8).
