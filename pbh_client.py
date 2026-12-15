@@ -27,6 +27,7 @@ GEOSERVER_WMS_CAPS_URL = (
     "?service=WMS&request=GetCapabilities"
 )
 GEOCODER_ADDRESS_URL = "https://geocoder.pbh.gov.br/geocoder/v2/address"
+ARCGIS_REVERSE_GEOCODE_URL = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode"
 STREETS_XYZ_URI = "type=xyz&url=https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/%7Bz%7D/%7By%7D/%7Bx%7D&zmax=19&zmin=0"
 ESRI_SAT_XYZ_URI = "type=xyz&url=https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%7Bz%7D/%7By%7D/%7Bx%7D&zmax=19&zmin=0"
 
@@ -327,6 +328,61 @@ def search_address(
             )
         )
     return results
+
+
+_STREET_NUM_RE = re.compile(r"^(.*?)[,\s]+(\d+[A-Za-z]?)$")
+
+
+def reverse_geocode(
+    x_31983: float,
+    y_31983: float,
+    lon_4326: float,
+    lat_4326: float,
+    timeout: int = 10,
+) -> Optional[GeocoderResult]:
+    """Reverse geocode WGS84 coordinates into a structured address result."""
+    params = {
+        "f": "json",
+        "location": f"{lon_4326:.6f},{lat_4326:.6f}",
+        "langCode": "PT",
+        "featureTypes": "PointAddress,StreetAddress",
+    }
+    url = f"{ARCGIS_REVERSE_GEOCODE_URL}?{urllib.parse.urlencode(params)}"
+    raw = _http_get_bytes(url, timeout=timeout)
+    payload = _decode_json_bytes(raw)
+    if not isinstance(payload, dict):
+        return None
+    addr = payload.get("address")
+    if not isinstance(addr, dict):
+        return None
+
+    raw_addr = str(addr.get("Address") or addr.get("ShortLabel") or "").strip()
+    street = raw_addr
+    numero = ""
+    match = _STREET_NUM_RE.match(raw_addr)
+    if match:
+        street = match.group(1).strip().rstrip(",")
+        numero = match.group(2).strip()
+
+    bairro = str(addr.get("Neighborhood") or addr.get("District") or "").strip()
+    cep = str(addr.get("Postal") or "").strip()
+    match_addr = str(addr.get("Match_addr") or addr.get("LongLabel") or raw_addr).strip()
+    extra = [p for p in (bairro, f"CEP {cep}" if cep else "") if p]
+    label = f"{raw_addr} — {' | '.join(extra)}" if extra and raw_addr else match_addr
+
+    if not street and not label:
+        return None
+
+    return GeocoderResult(
+        label=label or street,
+        logradouro=street,
+        numero=numero,
+        bairro=bairro,
+        cep=cep,
+        regional="",
+        x=x_31983,
+        y=y_31983,
+    )
 
 
 def _normalize_direct_url(raw_url: str, service: str) -> str:

@@ -63,6 +63,7 @@ from .pbh_client import (
     build_wms_uri,
     check_service_health,
     fetch_catalog,
+    reverse_geocode,
     search_address,
 )
 from .tools import (
@@ -103,6 +104,27 @@ class CatalogWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class ReverseGeocodeWorker(QThread):
+    """Background worker to reverse geocode a map-clicked coordinate."""
+
+    finished_ok = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, x_31983: float, y_31983: float, lon_4326: float, lat_4326: float):
+        super().__init__()
+        self.x_31983 = x_31983
+        self.y_31983 = y_31983
+        self.lon_4326 = lon_4326
+        self.lat_4326 = lat_4326
+
+    def run(self) -> None:
+        try:
+            res = reverse_geocode(self.x_31983, self.y_31983, self.lon_4326, self.lat_4326)
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class HealthWorker(QThread):
     """Background worker to test PBH WMS GetCapabilities."""
 
@@ -133,6 +155,27 @@ class GeocoderWorker(QThread):
         try:
             results = search_address(self.logradouro, self.numero, self.bairro)
             self.finished_ok.emit(results)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ReverseGeocodeWorker(QThread):
+    """Background worker to reverse geocode a map-clicked coordinate."""
+
+    finished_ok = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, x_31983: float, y_31983: float, lon_4326: float, lat_4326: float):
+        super().__init__()
+        self.x_31983 = x_31983
+        self.y_31983 = y_31983
+        self.lon_4326 = lon_4326
+        self.lat_4326 = lat_4326
+
+    def run(self) -> None:
+        try:
+            res = reverse_geocode(self.x_31983, self.y_31983, self.lon_4326, self.lat_4326)
+            self.finished_ok.emit(res)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -175,6 +218,27 @@ class BufferAnalysisWorker(QThread):
                 all_rows.extend(rows)
             all_rows.sort(key=lambda r: float(r["distance_m"]))
             self.finished_ok.emit(all_rows, counts)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ReverseGeocodeWorker(QThread):
+    """Background worker to reverse geocode a map-clicked coordinate."""
+
+    finished_ok = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, x_31983: float, y_31983: float, lon_4326: float, lat_4326: float):
+        super().__init__()
+        self.x_31983 = x_31983
+        self.y_31983 = y_31983
+        self.lon_4326 = lon_4326
+        self.lat_4326 = lat_4326
+
+    def run(self) -> None:
+        try:
+            res = reverse_geocode(self.x_31983, self.y_31983, self.lon_4326, self.lat_4326)
+            self.finished_ok.emit(res)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -227,6 +291,27 @@ class LotXrayWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class ReverseGeocodeWorker(QThread):
+    """Background worker to reverse geocode a map-clicked coordinate."""
+
+    finished_ok = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, x_31983: float, y_31983: float, lon_4326: float, lat_4326: float):
+        super().__init__()
+        self.x_31983 = x_31983
+        self.y_31983 = y_31983
+        self.lon_4326 = lon_4326
+        self.lat_4326 = lat_4326
+
+    def run(self) -> None:
+        try:
+            res = reverse_geocode(self.x_31983, self.y_31983, self.lon_4326, self.lat_4326)
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class IdeBhgeoDockWidget(QDockWidget):
     """Main dock widget for the IDE-BHGeo Browser plugin."""
 
@@ -248,6 +333,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self._last_xray: Optional[dict] = None
         self._last_xray_header: str = ""
         self._xray_map_tool: Optional[QgsMapToolEmitPoint] = None
+        self._addr_map_tool: Optional[QgsMapToolEmitPoint] = None
         self._prev_map_tool = None
         self._presets: Dict[str, str] = {}
         self._workers: List[QThread] = []
@@ -371,6 +457,10 @@ class IdeBhgeoDockWidget(QDockWidget):
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(4, 6, 4, 4)
         layout.setSpacing(6)
+
+        self.btn_pick_addr_map = QPushButton("Clicar no Mapa (Pegar Endereço)")
+        self.btn_pick_addr_map.setCheckable(True)
+        layout.addWidget(self.btn_pick_addr_map)
 
         form = QFormLayout()
         self.txt_logradouro = QLineEdit()
@@ -592,6 +682,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.btn_add_wfs.clicked.connect(self._add_selected_wfs)
         self.btn_export_gpkg.clicked.connect(self._export_active_layer_clip)
 
+        self.btn_pick_addr_map.toggled.connect(self._toggle_addr_map_tool)
         self.btn_geocode.clicked.connect(self._run_geocode)
         self.txt_logradouro.returnPressed.connect(self._run_geocode)
         self.txt_numero.returnPressed.connect(self._run_geocode)
@@ -961,8 +1052,86 @@ class IdeBhgeoDockWidget(QDockWidget):
             )
 
     # ------------------------------------------------------------------
-    # Geocoder PBH
+    # Geocoder PBH & Reverse Geocode on Map Click
     # ------------------------------------------------------------------
+    def _toggle_addr_map_tool(self, checked: bool) -> None:
+        canvas = self.iface.mapCanvas()
+        if canvas is None:
+            return
+        if checked:
+            if self.btn_xray_map_click.isChecked():
+                self.btn_xray_map_click.setChecked(False)
+            self._prev_map_tool = canvas.mapTool()
+            if self._addr_map_tool is None:
+                self._addr_map_tool = QgsMapToolEmitPoint(canvas)
+                self._addr_map_tool.canvasClicked.connect(self._on_addr_canvas_clicked)
+            canvas.setMapTool(self._addr_map_tool)
+            self.lst_geocode.clear()
+            self.lst_geocode.addItem("Clique em qualquer local do mapa para preencher o endereço...")
+        else:
+            if self._addr_map_tool is not None and canvas.mapTool() == self._addr_map_tool:
+                if self._prev_map_tool is not None:
+                    canvas.setMapTool(self._prev_map_tool)
+                else:
+                    canvas.unsetMapTool(self._addr_map_tool)
+
+    def _on_addr_canvas_clicked(self, point, _button) -> None:
+        canvas = self.iface.mapCanvas()
+        if canvas is None:
+            return
+        src_crs = canvas.mapSettings().destinationCrs()
+        crs_31983 = QgsCoordinateReferenceSystem(DEFAULT_CRS)
+        crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
+
+        pt_click = QgsPointXY(point)
+        pt_31983 = pt_click
+        if src_crs.isValid() and crs_31983.isValid() and src_crs != crs_31983:
+            pt_31983 = QgsCoordinateTransform(src_crs, crs_31983, QgsProject.instance()).transform(pt_click)
+
+        pt_4326 = pt_click
+        if src_crs.isValid() and crs_4326.isValid() and src_crs != crs_4326:
+            pt_4326 = QgsCoordinateTransform(src_crs, crs_4326, QgsProject.instance()).transform(pt_click)
+
+        self._place_marker(pt_click)
+        self.btn_pick_addr_map.setChecked(False)
+        self.lst_geocode.clear()
+        self.lst_geocode.addItem("Identificando endereço do ponto clicado...")
+
+        worker = ReverseGeocodeWorker(pt_31983.x(), pt_31983.y(), pt_4326.x(), pt_4326.y())
+        worker.finished_ok.connect(self._on_reverse_geocode_finished)
+        worker.failed.connect(self._on_reverse_geocode_failed)
+        self._track_worker(worker)
+
+    def _on_reverse_geocode_finished(self, res) -> None:
+        self.lst_geocode.clear()
+        if res is None:
+            self._geocoder_results = []
+            self.lst_geocode.addItem("Endereço não identificado neste ponto.")
+            return
+        self.txt_logradouro.setText(res.logradouro)
+        self.txt_numero.setText(res.numero)
+        self.txt_bairro.setText(res.bairro)
+        self._geocoder_results = [res]
+        self.lst_geocode.addItem(QListWidgetItem(res.label))
+        self.lst_geocode.setCurrentRow(0)
+
+    def _on_reverse_geocode_failed(self, err: str) -> None:
+        self.lst_geocode.clear()
+        self.lst_geocode.addItem(f"Erro ao identificar endereço: {err}")
+
+    def _place_marker(self, pt: QgsPointXY) -> None:
+        canvas = self.iface.mapCanvas()
+        if canvas is None:
+            return
+        self._clear_marker()
+        marker = QgsVertexMarker(canvas)
+        marker.setCenter(pt)
+        marker.setColor(QColor("#dc2626"))
+        marker.setIconSize(14)
+        marker.setIconType(QgsVertexMarker.IconType.ICON_CROSS)
+        marker.setPenWidth(3)
+        self._marker = marker
+
     def _run_geocode(self) -> None:
         street = self.txt_logradouro.text().strip()
         if not street:
@@ -1018,15 +1187,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         rect = QgsRectangle(pt.x() - delta, pt.y() - delta, pt.x() + delta, pt.y() + delta)
         canvas.setExtent(rect)
         canvas.refresh()
-
-        self._clear_marker()
-        marker = QgsVertexMarker(canvas)
-        marker.setCenter(pt)
-        marker.setColor(QColor("#dc2626"))
-        marker.setIconSize(14)
-        marker.setIconType(QgsVertexMarker.IconType.ICON_CROSS)
-        marker.setPenWidth(3)
-        self._marker = marker
+        self._place_marker(pt)
 
     def _clear_marker(self) -> None:
         if self._marker is not None:
@@ -1243,6 +1404,8 @@ class IdeBhgeoDockWidget(QDockWidget):
         if canvas is None:
             return
         if checked:
+            if self.btn_pick_addr_map.isChecked():
+                self.btn_pick_addr_map.setChecked(False)
             self._prev_map_tool = canvas.mapTool()
             if self._xray_map_tool is None:
                 self._xray_map_tool = QgsMapToolEmitPoint(canvas)
@@ -1502,6 +1665,10 @@ class IdeBhgeoDockWidget(QDockWidget):
             canvas = self.iface.mapCanvas()
             if canvas is not None and canvas.mapTool() == self._xray_map_tool:
                 canvas.unsetMapTool(self._xray_map_tool)
+        if self._addr_map_tool is not None and self.iface is not None:
+            canvas = self.iface.mapCanvas()
+            if canvas is not None and canvas.mapTool() == self._addr_map_tool:
+                canvas.unsetMapTool(self._addr_map_tool)
         for worker in list(self._workers):
             if worker.isRunning():
                 worker.quit()
