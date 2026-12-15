@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Dict, List, Optional
+
+_LOGGER = logging.getLogger(__name__)
 
 from qgis.PyQt.QtCore import QThread, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
@@ -675,7 +678,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"Falha ao carregar catálogo: {err}",
-            level=Qgis.Warning,
+            level=Qgis.MessageLevel.Warning,
             duration=6,
         )
 
@@ -784,7 +787,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             self.iface.messageBar().pushMessage(
                 "IDE-BHGeo Browser",
                 f"Não foi possível carregar '{title}'.",
-                level=Qgis.Warning,
+                level=Qgis.MessageLevel.Warning,
                 duration=5,
             )
             return
@@ -802,7 +805,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"Mapa base carregado: {title}",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=3,
         )
 
@@ -833,7 +836,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             self.iface.messageBar().pushMessage(
                 "IDE-BHGeo Browser",
                 f"Não foi possível carregar WMS '{layer.display_name}'. Verifique se o GeoServer PBH está online.",
-                level=Qgis.Warning,
+                level=Qgis.MessageLevel.Warning,
                 duration=7,
             )
             return
@@ -841,7 +844,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"WMS carregado: {layer.display_name}",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=3,
         )
 
@@ -867,7 +870,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             self.iface.messageBar().pushMessage(
                 "IDE-BHGeo Browser",
                 f"Não foi possível carregar WFS '{layer.display_name}'. Tente alternar o Endpoint ou verifique o servidor.",
-                level=Qgis.Warning,
+                level=Qgis.MessageLevel.Warning,
                 duration=7,
             )
             return
@@ -879,7 +882,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"WFS carregado: {layer.display_name} (passe o mouse sobre os pontos para ver o endereço)",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=4,
         )
 
@@ -923,7 +926,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             QgsProject.instance().transformContext(),
             options,
         )
-        if err_code != QgsVectorFileWriter.NoError:
+        if err_code != QgsVectorFileWriter.WriterError.NoError:
             QMessageBox.warning(self, "Erro ao exportar", f"Falha ao salvar GeoPackage: {err_msg}")
             return
 
@@ -1003,7 +1006,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         marker.setCenter(pt)
         marker.setColor(QColor("#dc2626"))
         marker.setIconSize(14)
-        marker.setIconType(QgsVertexMarker.ICON_CROSS)
+        marker.setIconType(QgsVertexMarker.IconType.ICON_CROSS)
         marker.setPenWidth(3)
         self._marker = marker
 
@@ -1126,7 +1129,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"CSV exportado: {out_path}",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=4,
         )
 
@@ -1165,7 +1168,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             self.iface.messageBar().pushMessage(
                 "IDE-BHGeo Browser",
                 f"Estilização aplicada por '{used_field}' ({count} categorias).",
-                level=Qgis.Success,
+                level=Qgis.MessageLevel.Success,
                 duration=4,
             )
         except Exception as exc:
@@ -1208,7 +1211,7 @@ class IdeBhgeoDockWidget(QDockWidget):
             self.iface.messageBar().pushMessage(
                 "IDE-BHGeo Browser",
                 f"Prancha exportada com sucesso: {msg}",
-                level=Qgis.Success,
+                level=Qgis.MessageLevel.Success,
                 duration=5,
             )
         else:
@@ -1334,7 +1337,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             "Resumo do Raio-X copiado para a área de transferência.",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=3,
         )
 
@@ -1356,7 +1359,7 @@ class IdeBhgeoDockWidget(QDockWidget):
         self.iface.messageBar().pushMessage(
             "IDE-BHGeo Browser",
             f"Relatório exportado: {out_path}",
-            level=Qgis.Success,
+            level=Qgis.MessageLevel.Success,
             duration=4,
         )
 
@@ -1387,7 +1390,8 @@ class IdeBhgeoDockWidget(QDockWidget):
                     data = json.load(fh)
                 if isinstance(data, dict):
                     self._presets = {str(k): str(v) for k, v in data.items()}
-            except Exception:
+            except (OSError, ValueError) as exc:
+                _LOGGER.debug("Presets read skipped: %s", exc)
                 self._presets = {}
         self._refresh_presets_list()
 

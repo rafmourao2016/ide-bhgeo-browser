@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import html
+import http.client
 import json
+import logging
 import os
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+
+_LOGGER = logging.getLogger(__name__)
 
 DEFAULT_CRS = "EPSG:31983"
 BH_EXTENT = (597047.388, 7780676.822, 620699.397, 7813928.383)
@@ -91,38 +93,83 @@ class GeocoderResult:
     y: float
 
 
-def _build_opener() -> urllib.request.OpenerDirector:
-    """Build urllib opener respecting QGIS proxy settings when available."""
-    try:
-        from qgis.PyQt.QtCore import QSettings
+def _validate_https_url(url: str) -> urllib.parse.ParseResult:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError(f"URL HTTPS inválida: {url}")
+    return parsed
 
-        settings = QSettings()
-        enabled = settings.value("proxy/proxyEnabled", False, type=bool)
-        if enabled:
-            host = (settings.value("proxy/proxyHost", "", type=str) or "").strip()
-            port = (settings.value("proxy/proxyPort", "", type=str) or "").strip()
-            user = (settings.value("proxy/proxyUser", "", type=str) or "").strip()
-            password = (settings.value("proxy/proxyPassword", "", type=str) or "").strip()
-            if host:
-                netloc = f"{host}:{port}" if port else host
-                if user:
-                    auth = f"{urllib.parse.quote(user)}:{urllib.parse.quote(password)}@"
-                    proxy_url = f"http://{auth}{netloc}"
-                else:
-                    proxy_url = f"http://{netloc}"
-                handler = urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-                return urllib.request.build_opener(handler)
-    except Exception:
-        pass
-    return urllib.request.build_opener()
+
+def _https_get_qgis(url: str, timeout: int = 20) -> Optional[Tuple[int, bytes]]:
+    """Fetch HTTPS URL using QGIS native QgsBlockingNetworkRequest (honors proxy/SSL)."""
+    try:
+        from qgis.PyQt.QtCore import QUrl
+        from qgis.PyQt.QtNetwork import QNetworkRequest
+        from qgis.core import QgsApplication, QgsBlockingNetworkRequest
+    except ImportError:
+        return None
+
+    if QgsApplication.instance() is None:
+        return None
+
+    req = QNetworkRequest(QUrl(url))
+    req.setRawHeader(b"User-Agent", _USER_AGENT.encode("ascii"))
+    if hasattr(QNetworkRequest, "Attribute"):
+        req.setTransferTimeout(int(timeout * 1000))
+    blocker = QgsBlockingNetworkRequest()
+    err = blocker.get(req, forceRefresh=True)
+    reply = blocker.reply()
+    status = int(reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) or 0)
+    if err != QgsBlockingNetworkRequest.ErrorCode.NoError:
+        if status >= 400:
+            return status, bytes(reply.content())
+        raise RuntimeError(blocker.errorMessage() or f"Erro de rede QGIS ({int(err)})")
+    return status or 200, bytes(reply.content())
+
+
+def _https_get_stdlib(url: str, timeout: int = 20, max_redirects: int = 3) -> Tuple[int, bytes]:
+    """Fetch HTTPS URL using stdlib http.client.HTTPSConnection (strictly HTTPS)."""
+    current = url
+    for _ in range(max_redirects + 1):
+        parsed = _validate_https_url(current)
+        host = parsed.hostname or ""
+        port = parsed.port or 443
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+
+        conn = http.client.HTTPSConnection(host, port=port, timeout=timeout)
+        try:
+            conn.request("GET", path, headers={"User-Agent": _USER_AGENT})
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.getheader("Location")
+                if not loc:
+                    return resp.status, body
+                current = urllib.parse.urljoin(current, loc)
+                continue
+            return resp.status, body
+        finally:
+            conn.close()
+    raise RuntimeError("Muitos redirecionamentos HTTPS.")
+
+
+def _http_get_response(url: str, timeout: int = 20) -> Tuple[int, bytes]:
+    """Perform an HTTPS GET returning (status_code, raw_bytes)."""
+    _validate_https_url(url)
+    qgis_res = _https_get_qgis(url, timeout=timeout)
+    if qgis_res is not None:
+        return qgis_res
+    return _https_get_stdlib(url, timeout=timeout)
 
 
 def _http_get_bytes(url: str, timeout: int = 20) -> bytes:
-    """Perform an HTTP GET returning raw bytes with QGIS proxy support."""
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    opener = _build_opener()
-    with opener.open(req, timeout=timeout) as resp:
-        return resp.read()
+    """Perform an HTTPS GET returning raw bytes."""
+    status, body = _http_get_response(url, timeout=timeout)
+    if status >= 400:
+        raise RuntimeError(f"HTTP {status} ao acessar {url}")
+    return body
 
 
 def _decode_json_bytes(raw: bytes) -> object:
@@ -177,8 +224,8 @@ def fetch_catalog(
                 data = _decode_json_bytes(fh.read())
             if isinstance(data, list) and data:
                 return _parse_metacamada_items(data), "cache"
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            _LOGGER.debug("Cache read skipped: %s", exc)
 
     try:
         raw = _http_get_bytes(METACAMADA_URL, timeout=timeout)
@@ -208,16 +255,11 @@ def check_service_health(use_proxy_endpoint: bool = False, timeout: int = 6) -> 
         if use_proxy_endpoint
         else GEOSERVER_WMS_CAPS_URL
     )
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    opener = _build_opener()
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            status = getattr(resp, "status", 200)
-            if 200 <= status < 300:
-                return True, f"Online (HTTP {status})"
-            return False, f"Indisponível (HTTP {status})"
-    except urllib.error.HTTPError as exc:
-        return False, f"Indisponível (HTTP {exc.code})"
+        status, _ = _http_get_response(url, timeout=timeout)
+        if 200 <= status < 300:
+            return True, f"Online (HTTP {status})"
+        return False, f"Indisponível (HTTP {status})"
     except Exception as exc:
         return False, f"Indisponível ({type(exc).__name__})"
 

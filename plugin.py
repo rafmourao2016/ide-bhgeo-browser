@@ -5,8 +5,7 @@ from __future__ import annotations
 import os
 
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QIcon
-from qgis.PyQt.QtWidgets import QAction
+from qgis.PyQt.QtGui import QAction, QIcon
 
 from .dock_widget import IdeBhgeoDockWidget
 
